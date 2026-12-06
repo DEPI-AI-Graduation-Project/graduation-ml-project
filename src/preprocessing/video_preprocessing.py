@@ -2,12 +2,15 @@
 import cv2
 import numpy as np
 
+from src.config import SEQUENCE_LENGTH, IMAGE_SIZE, CHANNELS
+
 
 class VideoPreprocessor:
+
     def __init__(
         self,
-        num_frames=16,
-        image_size=224
+        num_frames=SEQUENCE_LENGTH,
+        image_size=IMAGE_SIZE
     ):
         self.num_frames = num_frames
         self.image_size = image_size
@@ -26,11 +29,12 @@ class VideoPreprocessor:
 
         resized = cv2.resize(
             frame,
-            (new_width, new_height)
+            (new_width, new_height),
+            interpolation=cv2.INTER_AREA
         )
 
         canvas = np.zeros(
-            (self.image_size, self.image_size, 3),
+            (self.image_size, self.image_size, CHANNELS),
             dtype=np.uint8
         )
 

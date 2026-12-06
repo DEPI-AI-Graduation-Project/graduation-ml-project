@@ -1,8 +1,7 @@
 
 import tensorflow as tf
 
-
-def compile_model(model, learning_rate=1e-5):
+def compile_model(model, learning_rate):
 
     optimizer = tf.keras.optimizers.Adam(
         learning_rate=learning_rate

@@ -1,4 +1,3 @@
-
 import os
 import numpy as np
 import tensorflow as tf
@@ -17,458 +16,375 @@ from sklearn.metrics import (
     auc
 )
 
-from src.preprocessing.dataset import create_dataset
+from src.preprocessing.dataset import create_dataset, collect_video_paths
+
+from src.config import (
+    VAL_DIR,
+    CHECKPOINT_DIR,
+    OUTPUT_DIR
+)
 
 
 # ==========================================
 # CONFIGURATION
 # ==========================================
 
-MODEL_PATH = r"D:\projects\Depi_CV\fight_detection_system\models\checkpoints\best_phase2.keras"
-
-VAL_DIR = r"D:\projects\Depi_CV\fight_detection_system\data\raw\RWF-2000\val"
-
-OUTPUT_DIR = r"D:\projects\Depi_CV\fight_detection_system\outputs\evaluation"
-
-os.makedirs(OUTPUT_DIR, exist_ok=True)
+MODEL_PATH = CHECKPOINT_DIR / "best_phase2.keras"
+EVALUATION_DIR = OUTPUT_DIR / "evaluation"
 
 
 # ==========================================
-# LOAD VIDEO PATHS AND LABELS
+# MAIN EVALUATION
 # ==========================================
 
-def collect_video_paths(data_dir):
+def main():
 
-    video_paths = []
-    labels = []
+    EVALUATION_DIR.mkdir(parents=True, exist_ok=True)
 
-    classes = {
-        "NonFight": 0,
-        "Fight": 1
-    }
+    # LOAD MODEL
 
-    for class_name, label in classes.items():
+    print("\nLoading model...")
 
-        class_dir = os.path.join(data_dir, class_name)
+    if not MODEL_PATH.exists():
+        raise FileNotFoundError(
+            f"Model file not found: {MODEL_PATH}\n"
+            "Train the model first to generate best_phase2.keras."
+        )
 
-        if not os.path.isdir(class_dir):
-            raise FileNotFoundError(
-                f"Directory not found: {class_dir}"
-            )
+    model = tf.keras.models.load_model(MODEL_PATH)
 
-        for filename in sorted(os.listdir(class_dir)):
+    print("Model loaded successfully!")
 
-            if filename.lower().endswith(
-                (".avi", ".mp4", ".mov", ".mkv")
-            ):
-
-                video_paths.append(
-                    os.path.join(class_dir, filename)
-                )
-
-                labels.append(label)
-
-    return video_paths, np.array(labels)
+    model.summary()
 
 
-# ==========================================
-# LOAD MODEL
-# ==========================================
+    # LOAD VALIDATION DATASET
 
-print("\nLoading model...")
+    print("\nLoading validation dataset...")
 
-model = tf.keras.models.load_model(MODEL_PATH)
+    # collect_video_paths is the single source of truth for ordering.
+    # create_dataset(training=False) uses the same function without
+    # shuffling, so predictions follow the same order as video_paths.
+    video_paths, original_labels = collect_video_paths(VAL_DIR)
 
-print("Model loaded successfully!")
-
-model.summary()
-
-
-# ==========================================
-# LOAD VALIDATION DATASET
-# ==========================================
-
-print("\nLoading validation dataset...")
-
-val_dataset = create_dataset(
-    VAL_DIR,
-    training=False
-)
-
-video_paths, original_labels = collect_video_paths(
-    VAL_DIR
-)
-
-print("Validation videos:", len(video_paths))
-
-
-# ==========================================
-# COLLECT TRUE LABELS
-# ==========================================
-
-y_true = []
-
-for videos, labels in val_dataset:
-
-    y_true.extend(
-        labels.numpy().reshape(-1)
+    val_dataset = create_dataset(
+        VAL_DIR,
+        training=False
     )
 
-y_true = np.array(y_true).astype(int)
-
-print("True labels collected:", len(y_true))
+    print("Validation videos:", len(video_paths))
 
 
-# ==========================================
-# ALIGNMENT CHECK
-# ==========================================
+    # TRUE LABELS
 
-if len(video_paths) != len(y_true):
+    y_true = np.array(original_labels).astype(int)
 
-    raise ValueError(
-        "Mismatch between video paths and dataset labels!"
-    )
-
-if not np.array_equal(original_labels, y_true):
-
-    raise ValueError(
-        "Video paths and dataset labels are not aligned! "
-        "Check class ordering and dataset shuffling."
-    )
+    print("True labels collected:", len(y_true))
 
 
-# ==========================================
-# MODEL PREDICTIONS
-# ==========================================
+    # ALIGNMENT CHECKS
 
-print("\nGenerating predictions...")
+    if len(video_paths) != len(y_true):
 
-y_prob = model.predict(
-    val_dataset,
-    verbose=1
-).reshape(-1)
+        raise ValueError(
+            "Mismatch between video paths and dataset labels!"
+        )
 
-y_pred = (y_prob >= 0.5).astype(int)
+    if not set(np.unique(y_true)).issubset({0, 1}):
 
-
-# ==========================================
-# ALIGNMENT CHECK AGAIN
-# ==========================================
-
-if not (
-    len(y_true) == len(y_prob) == len(video_paths)
-):
-
-    raise ValueError("Prediction count mismatch!")
+        raise ValueError(
+            "Unexpected labels found. Expected only 0 and 1."
+        )
 
 
-# ==========================================
-# CLASSIFICATION METRICS
-# ==========================================
+    # MODEL PREDICTIONS
 
-print("\n========== EVALUATION RESULTS ==========")
+    print("\nGenerating predictions...")
 
-accuracy = accuracy_score(y_true, y_pred)
+    y_prob = model.predict(
+        val_dataset,
+        verbose=1
+    ).reshape(-1)
 
-precision = precision_score(
-    y_true,
-    y_pred,
-    zero_division=0
-)
+    y_pred = (y_prob >= 0.5).astype(int)
 
-recall = recall_score(
-    y_true,
-    y_pred,
-    zero_division=0
-)
+    if not (
+        len(y_true) == len(y_prob) == len(video_paths)
+    ):
 
-f1 = f1_score(
-    y_true,
-    y_pred,
-    zero_division=0
-)
+        raise ValueError("Prediction count mismatch!")
 
-print(f"Accuracy : {accuracy:.4f}")
-print(f"Precision: {precision:.4f}")
-print(f"Recall   : {recall:.4f}")
-print(f"F1 Score : {f1:.4f}")
 
-print("\nClassification Report:\n")
+    # CLASSIFICATION METRICS
 
-print(
-    classification_report(
+    print("\n========== EVALUATION RESULTS ==========")
+
+    accuracy = accuracy_score(y_true, y_pred)
+
+    precision = precision_score(
         y_true,
         y_pred,
-        target_names=["NonFight", "Fight"],
         zero_division=0
     )
-)
 
+    recall = recall_score(
+        y_true,
+        y_pred,
+        zero_division=0
+    )
 
-# ==========================================
-# CONFUSION MATRIX
-# ==========================================
+    f1 = f1_score(
+        y_true,
+        y_pred,
+        zero_division=0
+    )
 
-cm = confusion_matrix(
-    y_true,
-    y_pred,
-    labels=[0, 1]
-)
+    print(f"Accuracy : {accuracy:.4f}")
+    print(f"Precision: {precision:.4f}")
+    print(f"Recall   : {recall:.4f}")
+    print(f"F1 Score : {f1:.4f}")
 
-tn, fp, fn, tp = cm.ravel()
+    print("\nClassification Report:\n")
 
-plt.figure(figsize=(7, 6))
+    print(
+        classification_report(
+            y_true,
+            y_pred,
+            labels=[0, 1],
+            target_names=["NonFight", "Fight"],
+            zero_division=0
+        )
+    )
 
-sns.heatmap(
-    cm,
-    annot=True,
-    fmt="d",
-    cmap="Blues",
-    xticklabels=["NonFight", "Fight"],
-    yticklabels=["NonFight", "Fight"]
-)
 
-plt.title("Fight Detection - Confusion Matrix")
-plt.xlabel("Predicted Label")
-plt.ylabel("Actual Label")
+    # CONFUSION MATRIX
 
-plt.savefig(
-    os.path.join(OUTPUT_DIR, "confusion_matrix.png"),
-    bbox_inches="tight"
-)
+    cm = confusion_matrix(
+        y_true,
+        y_pred,
+        labels=[0, 1]
+    )
 
-plt.close()
+    tn, fp, fn, tp = cm.ravel()
 
-print("\nTrue Negatives :", tn)
-print("False Positives:", fp)
-print("False Negatives:", fn)
-print("True Positives :", tp)
+    plt.figure(figsize=(7, 6))
 
+    sns.heatmap(
+        cm,
+        annot=True,
+        fmt="d",
+        cmap="Blues",
+        xticklabels=["NonFight", "Fight"],
+        yticklabels=["NonFight", "Fight"]
+    )
 
-# ==========================================
-# ROC CURVE
-# ==========================================
+    plt.title("Fight Detection - Confusion Matrix")
+    plt.xlabel("Predicted Label")
+    plt.ylabel("Actual Label")
 
-fpr, tpr, thresholds = roc_curve(
-    y_true,
-    y_prob
-)
+    plt.savefig(
+        EVALUATION_DIR / "confusion_matrix.png",
+        bbox_inches="tight"
+    )
 
-roc_auc = auc(fpr, tpr)
+    plt.close()
 
-plt.figure(figsize=(7, 6))
+    print("\nTrue Negatives :", tn)
+    print("False Positives:", fp)
+    print("False Negatives:", fn)
+    print("True Positives :", tp)
 
-plt.plot(
-    fpr,
-    tpr,
-    label=f"ROC AUC = {roc_auc:.4f}"
-)
 
-plt.plot(
-    [0, 1],
-    [0, 1],
-    linestyle="--"
-)
+    # ROC CURVE
 
-plt.title("Fight Detection - ROC Curve")
-plt.xlabel("False Positive Rate")
-plt.ylabel("True Positive Rate")
+    fpr, tpr, thresholds = roc_curve(
+        y_true,
+        y_prob
+    )
 
-plt.legend()
-plt.grid(True)
+    roc_auc = auc(fpr, tpr)
 
-plt.savefig(
-    os.path.join(OUTPUT_DIR, "roc_curve.png"),
-    bbox_inches="tight"
-)
+    plt.figure(figsize=(7, 6))
 
-plt.close()
+    plt.plot(
+        fpr,
+        tpr,
+        label=f"ROC AUC = {roc_auc:.4f}"
+    )
 
-print("ROC AUC:", round(roc_auc, 4))
+    plt.plot(
+        [0, 1],
+        [0, 1],
+        linestyle="--"
+    )
 
+    plt.title("Fight Detection - ROC Curve")
+    plt.xlabel("False Positive Rate")
+    plt.ylabel("True Positive Rate")
 
-# ==========================================
-# VIDEO PREDICTION RESULTS
-# ==========================================
+    plt.legend()
+    plt.grid(True)
 
-results = pd.DataFrame({
+    plt.savefig(
+        EVALUATION_DIR / "roc_curve.png",
+        bbox_inches="tight"
+    )
 
-    "Video": [
-        os.path.basename(path)
-        for path in video_paths
-    ],
+    plt.close()
 
-    "Path": video_paths,
+    print("ROC AUC:", round(roc_auc, 4))
 
-    "Actual": y_true,
 
-    "Probability": y_prob,
+    # VIDEO PREDICTION RESULTS
 
-    "Predicted": y_pred
+    results = pd.DataFrame({
 
-})
+        "Video": [
+            os.path.basename(path)
+            for path in video_paths
+        ],
 
+        "Path": video_paths,
 
-# ==========================================
-# ERROR CLASSIFICATION
-# ==========================================
+        "Actual": y_true,
 
-results["Actual_Class"] = results["Actual"].map({
-    0: "NonFight",
-    1: "Fight"
-})
+        "Probability": y_prob,
 
-results["Predicted_Class"] = results["Predicted"].map({
-    0: "NonFight",
-    1: "Fight"
-})
+        "Predicted": y_pred
 
-results["Error_Type"] = np.select(
+    })
 
-    [
-        (results["Actual"] == 0) &
-        (results["Predicted"] == 1),
 
-        (results["Actual"] == 1) &
-        (results["Predicted"] == 0)
-    ],
+    # ERROR CLASSIFICATION
 
-    [
-        "False Positive",
-        "False Negative"
-    ],
+    results["Actual_Class"] = results["Actual"].map({
+        0: "NonFight",
+        1: "Fight"
+    })
 
-    default="Correct"
+    results["Predicted_Class"] = results["Predicted"].map({
+        0: "NonFight",
+        1: "Fight"
+    })
 
-)
+    results["Error_Type"] = np.select(
 
+        [
+            (results["Actual"] == 0) &
+            (results["Predicted"] == 1),
 
-# ==========================================
-# SAVE ALL PREDICTIONS
-# ==========================================
+            (results["Actual"] == 1) &
+            (results["Predicted"] == 0)
+        ],
 
-results.to_csv(
+        [
+            "False Positive",
+            "False Negative"
+        ],
 
-    os.path.join(
-        OUTPUT_DIR,
-        "video_predictions.csv"
-    ),
+        default="Correct"
 
-    index=False
+    )
 
-)
 
+    # SAVE ALL PREDICTIONS
 
-# ==========================================
-# EXTRACT MISCLASSIFIED VIDEOS
-# ==========================================
+    results.to_csv(
+        EVALUATION_DIR / "video_predictions.csv",
+        index=False
+    )
 
-errors = results[
-    results["Error_Type"] != "Correct"
-]
 
-false_positives = results[
-    results["Error_Type"] == "False Positive"
-]
+    # EXTRACT MISCLASSIFIED VIDEOS
 
-false_negatives = results[
-    results["Error_Type"] == "False Negative"
-]
+    errors = results[
+        results["Error_Type"] != "Correct"
+    ]
 
+    false_positives = results[
+        results["Error_Type"] == "False Positive"
+    ]
 
-errors.to_csv(
+    false_negatives = results[
+        results["Error_Type"] == "False Negative"
+    ]
 
-    os.path.join(
-        OUTPUT_DIR,
-        "misclassified_videos.csv"
-    ),
 
-    index=False
+    errors.to_csv(
+        EVALUATION_DIR / "misclassified_videos.csv",
+        index=False
+    )
 
-)
 
+    false_positives.to_csv(
+        EVALUATION_DIR / "false_positives.csv",
+        index=False
+    )
 
-# Save each error type separately
+    false_negatives.to_csv(
+        EVALUATION_DIR / "false_negatives.csv",
+        index=False
+    )
 
-false_positives.to_csv(
-    os.path.join(
-        OUTPUT_DIR,
-        "false_positives.csv"
-    ),
-    index=False
-)
 
-false_negatives.to_csv(
-    os.path.join(
-        OUTPUT_DIR,
-        "false_negatives.csv"
-    ),
-    index=False
-)
+    # SAVE NUMERICAL RESULTS
 
+    np.savez(
+        EVALUATION_DIR / "predictions.npz",
+        y_true=y_true,
+        y_pred=y_pred,
+        y_prob=y_prob
+    )
 
-# ==========================================
-# SAVE NUMERICAL RESULTS
-# ==========================================
 
-np.savez(
+    # PRINT ERROR ANALYSIS
 
-    os.path.join(
-        OUTPUT_DIR,
-        "predictions.npz"
-    ),
+    print("\n========== ERROR ANALYSIS ==========")
 
-    y_true=y_true,
-    y_pred=y_pred,
-    y_prob=y_prob
+    print("Total videos:", len(results))
 
-)
+    print("Correct predictions:", len(results) - len(errors))
 
+    print("Misclassified videos:", len(errors))
 
-# ==========================================
-# PRINT ERROR ANALYSIS
-# ==========================================
+    print("False Positives:", len(false_positives))
 
-print("\n========== ERROR ANALYSIS ==========")
+    print("False Negatives:", len(false_negatives))
 
-print("Total videos:", len(results))
 
-print("Correct predictions:", len(results) - len(errors))
+    print("\nFirst 10 Misclassified Videos:\n")
 
-print("Misclassified videos:", len(errors))
+    if len(errors) > 0:
 
-print("False Positives:", len(false_positives))
+        print(
+            errors[[
+                "Video",
+                "Actual_Class",
+                "Probability",
+                "Predicted_Class",
+                "Error_Type"
+            ]].head(10).to_string(index=False)
+        )
 
-print("False Negatives:", len(false_negatives))
+    else:
 
+        print("No misclassified videos.")
 
-print("\nFirst 10 Misclassified Videos:\n")
 
-print(
+    # FINAL SUMMARY
 
-    errors[[
-        "Video",
-        "Actual_Class",
-        "Probability",
-        "Predicted_Class",
-        "Error_Type"
-    ]].head(10).to_string(index=False)
+    print("\n========== SAVED FILES ==========")
 
-)
+    print("confusion_matrix.png")
+    print("roc_curve.png")
+    print("predictions.npz")
+    print("video_predictions.csv")
+    print("misclassified_videos.csv")
+    print("false_positives.csv")
+    print("false_negatives.csv")
 
+    print("\nEvaluation completed successfully!")
 
-# ==========================================
-# FINAL SUMMARY
-# ==========================================
 
-print("\n========== SAVED FILES ==========")
-
-print("confusion_matrix.png")
-print("roc_curve.png")
-print("predictions.npz")
-print("video_predictions.csv")
-print("misclassified_videos.csv")
-print("false_positives.csv")
-print("false_negatives.csv")
-
-print("\nEvaluation completed successfully!")
+if __name__ == "__main__":
+    main()

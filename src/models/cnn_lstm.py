@@ -3,13 +3,20 @@ import tensorflow as tf
 from tensorflow.keras import layers, models
 from tensorflow.keras.applications import ResNet50, MobileNetV2
 
+from src.config import (
+    INPUT_SHAPE,
+    IMAGE_SIZE,
+    CHANNELS,
+    LSTM_UNITS,
+    DROPOUT_RATE
+)
+
 
 def build_cnn_lstm(
-    input_shape=(16, 224, 224, 3),
-    lstm_units=128,
-    dropout_rate=0.5
+    input_shape=INPUT_SHAPE,
+    lstm_units=LSTM_UNITS,
+    dropout_rate=DROPOUT_RATE
 ):
-
     # Video Input
     video_input = layers.Input(shape=input_shape)
 
@@ -17,7 +24,7 @@ def build_cnn_lstm(
     base_model = ResNet50(
         weights="imagenet",
         include_top=False,
-        input_shape=(224, 224, 3)
+        input_shape=(IMAGE_SIZE, IMAGE_SIZE, CHANNELS)
     )
 
     # Freeze CNN initially
@@ -53,19 +60,18 @@ def build_cnn_lstm(
 
 
 def build_cnn_lstm_fine_tune(
-    input_shape=(16, 224, 224, 3),
-    lstm_units=128,
-    dropout_rate=0.5,
+    input_shape=INPUT_SHAPE,
+    lstm_units=LSTM_UNITS,
+    dropout_rate=DROPOUT_RATE,
     fine_tune=False
 ):
-
     video_input = layers.Input(shape=input_shape)
 
     # Load pretrained CNN
     base_model = MobileNetV2(
         weights="imagenet",
         include_top=False,
-        input_shape=(224, 224, 3)
+        input_shape=(IMAGE_SIZE, IMAGE_SIZE, CHANNELS)
     )
 
     # Freeze or unfreeze CNN
@@ -82,7 +88,10 @@ def build_cnn_lstm_fine_tune(
                 layer.trainable = False
 
     # Extract frame features
-    x = layers.TimeDistributed(base_model,name="frame_feature_extractor")(video_input)
+    x = layers.TimeDistributed(
+        base_model,
+        name="frame_feature_extractor"
+    )(video_input)
 
     # Spatial feature pooling
     x = layers.TimeDistributed(
@@ -95,8 +104,11 @@ def build_cnn_lstm_fine_tune(
     # Regularization
     x = layers.Dropout(dropout_rate)(x)
 
-    # Binary classification
-    output = layers.Dense(1, activation="sigmoid")(x)
+    # Binary Classification
+    output = layers.Dense(
+        1,
+        activation="sigmoid"
+    )(x)
 
     model = models.Model(
         inputs=video_input,
