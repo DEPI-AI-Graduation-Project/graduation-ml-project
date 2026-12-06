@@ -1,7 +1,6 @@
 
 import numpy as np
 import matplotlib.pyplot as plt
-import os
 
 from sklearn.metrics import (
     precision_score,
@@ -11,166 +10,104 @@ from sklearn.metrics import (
     confusion_matrix
 )
 
+from src.config import OUTPUT_DIR
 
-# ==============================
-# Load Predictions
-# ==============================
-
-DATA_PATH = r"D:\projects\Depi_CV\fight_detection_system\outputs\evaluation\predictions.npz"
-OUTPUT_DIR = r"D:\projects\Depi_CV\fight_detection_system\outputs\error_analysis"
-
-os.makedirs(OUTPUT_DIR, exist_ok=True)
-
-data = np.load(DATA_PATH)
-
-y_true = data["y_true"]
-y_prob = data["y_prob"]
+EVALUATION_DIR = OUTPUT_DIR / "evaluation"
+DATA_PATH = EVALUATION_DIR / "predictions.npz"
+ERROR_ANALYSIS_DIR = OUTPUT_DIR / "error_analysis"
 
 
-# ==============================
-# Threshold Optimization
-# ==============================
+def main():
 
-thresholds = np.arange(0.1, 0.91, 0.05)
+    if not DATA_PATH.exists():
+        raise FileNotFoundError(
+            f"Predictions file not found: {DATA_PATH}\n"
+            "Run evaluate.py first."
+        )
 
-results = []
+    ERROR_ANALYSIS_DIR.mkdir(parents=True, exist_ok=True)
 
-for threshold in thresholds:
+    data = np.load(DATA_PATH)
 
-    y_pred = (y_prob >= threshold).astype(int)
+    y_true = data["y_true"]
+    y_prob = data["y_prob"]
 
-    precision = precision_score(
-        y_true, y_pred, zero_division=0
+    thresholds = np.arange(0.1, 0.91, 0.05)
+    results = []
+
+    for threshold in thresholds:
+
+        y_pred = (y_prob >= threshold).astype(int)
+
+        results.append({
+            "threshold": threshold,
+            "precision": precision_score(y_true, y_pred, zero_division=0),
+            "recall": recall_score(y_true, y_pred, zero_division=0),
+            "f1": f1_score(y_true, y_pred, zero_division=0),
+            "accuracy": accuracy_score(y_true, y_pred)
+        })
+
+    best_result = max(results, key=lambda x: x["f1"])
+
+    print("\nBest Threshold Results")
+
+    for key, value in best_result.items():
+        print(f"{key}: {value:.4f}")
+
+    plt.figure(figsize=(10, 6))
+
+    for metric in ["precision", "recall", "f1", "accuracy"]:
+        plt.plot(
+            thresholds,
+            [r[metric] for r in results],
+            marker="o",
+            label=metric.capitalize()
+        )
+
+    plt.axvline(
+        best_result["threshold"],
+        linestyle="--",
+        label="Best Threshold"
     )
 
-    recall = recall_score(
-        y_true, y_pred, zero_division=0
+    plt.xlabel("Decision Threshold")
+    plt.ylabel("Score")
+    plt.title("Threshold Optimization")
+    plt.legend()
+    plt.grid(True)
+
+    plt.savefig(
+        ERROR_ANALYSIS_DIR / "threshold_analysis.png",
+        bbox_inches="tight"
     )
+    plt.close()
 
-    f1 = f1_score(
-        y_true, y_pred, zero_division=0
-    )
+    best_threshold = best_result["threshold"]
+    y_pred = (y_prob >= best_threshold).astype(int)
 
-    accuracy = accuracy_score(y_true, y_pred)
+    cm = confusion_matrix(y_true, y_pred)
 
-    results.append({
-        "threshold": threshold,
-        "precision": precision,
-        "recall": recall,
-        "f1": f1,
-        "accuracy": accuracy
-    })
+    tn, fp, fn, tp = cm.ravel()
 
+    print("\nError Analysis")
+    print("True Negatives:", tn)
+    print("False Positives:", fp)
+    print("False Negatives:", fn)
+    print("True Positives:", tp)
 
-# ==============================
-# Find Best Threshold
-# ==============================
+    wrong_indices = np.where(y_true != y_pred)[0]
 
-best_result = max(
-    results,
-    key=lambda x: x["f1"]
-)
+    print("\nIncorrect Predictions:", len(wrong_indices))
+    print("Wrong Prediction Indices:", wrong_indices)
 
-print("\nBest Threshold Results")
+    with open(
+        ERROR_ANALYSIS_DIR / "best_threshold.txt",
+        "w"
+    ) as file:
+        file.write(str(best_threshold))
 
-for key, value in best_result.items():
-    print(f"{key}: {value:.4f}")
+    print("\nError analysis completed!")
 
 
-# ==============================
-# Plot Threshold Comparison
-# ==============================
-
-plt.figure(figsize=(10, 6))
-
-plt.plot(
-    thresholds,
-    [r["precision"] for r in results],
-    marker="o",
-    label="Precision"
-)
-
-plt.plot(
-    thresholds,
-    [r["recall"] for r in results],
-    marker="o",
-    label="Recall"
-)
-
-plt.plot(
-    thresholds,
-    [r["f1"] for r in results],
-    marker="o",
-    label="F1 Score"
-)
-
-plt.plot(
-    thresholds,
-    [r["accuracy"] for r in results],
-    marker="o",
-    label="Accuracy"
-)
-
-plt.axvline(
-    best_result["threshold"],
-    linestyle="--",
-    label="Best Threshold"
-)
-
-plt.xlabel("Decision Threshold")
-plt.ylabel("Score")
-plt.title("Threshold Optimization")
-
-plt.legend()
-plt.grid(True)
-
-plt.savefig(
-    os.path.join(OUTPUT_DIR, "threshold_analysis.png"),
-    bbox_inches="tight"
-)
-
-plt.close()
-
-
-# ==============================
-# Error Analysis
-# ==============================
-
-best_threshold = best_result["threshold"]
-
-y_pred = (y_prob >= best_threshold).astype(int)
-
-cm = confusion_matrix(y_true, y_pred)
-
-tn, fp, fn, tp = cm.ravel()
-
-print("\nError Analysis")
-print("True Negatives:", tn)
-print("False Positives:", fp)
-print("False Negatives:", fn)
-print("True Positives:", tp)
-
-
-# ==============================
-# Identify Wrong Predictions
-# ==============================
-
-wrong_indices = np.where(y_true != y_pred)[0]
-
-print("\nIncorrect Predictions:", len(wrong_indices))
-print("Wrong Prediction Indices:", wrong_indices)
-
-
-# ==============================
-# Save Best Threshold
-# ==============================
-
-with open(
-    os.path.join(OUTPUT_DIR, "best_threshold.txt"),
-    "w"
-) as file:
-
-    file.write(str(best_threshold))
-
-
-print("\nError analysis completed!")
+if __name__ == "__main__":
+    main()

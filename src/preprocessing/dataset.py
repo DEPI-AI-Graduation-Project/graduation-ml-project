@@ -1,12 +1,15 @@
-
 import os
 import tensorflow as tf
 import numpy as np
 
 from .video_loader import load_video
+from src.config import BATCH_SIZE, INPUT_SHAPE
 
-BATCH_SIZE = 4
+
 AUTOTUNE = tf.data.AUTOTUNE
+
+VIDEO_EXTENSIONS = (".avi", ".mp4", ".mov", ".mkv")
+
 
 def collect_video_paths(data_dir):
 
@@ -22,9 +25,14 @@ def collect_video_paths(data_dir):
 
         class_dir = os.path.join(data_dir, class_name)
 
-        for filename in os.listdir(class_dir):
+        if not os.path.isdir(class_dir):
+            raise FileNotFoundError(
+                f"Class folder not found: {class_dir}"
+            )
 
-            if filename.lower().endswith((".avi", ".mp4", ".mov")):
+        for filename in sorted(os.listdir(class_dir)):
+
+            if filename.lower().endswith(VIDEO_EXTENSIONS):
 
                 video_path = os.path.join(
                     class_dir,
@@ -34,8 +42,12 @@ def collect_video_paths(data_dir):
                 video_paths.append(video_path)
                 labels.append(label)
 
-    return video_paths, labels
+    if len(video_paths) == 0:
+        raise RuntimeError(
+            f"No videos found under: {data_dir}"
+        )
 
+    return video_paths, labels
 
 
 def load_video_tf(video_path, label):
@@ -54,41 +66,12 @@ def load_video_tf(video_path, label):
         tf.float32
     )
 
-    frames.set_shape((16, 224, 224, 3))
+    frames.set_shape(INPUT_SHAPE)
 
     label = tf.cast(label, tf.int32)
 
     return frames, label
 
-def create_dataset(data_dir, training=False):
-
-    video_paths, labels = collect_video_paths(data_dir)
-
-    dataset = tf.data.Dataset.from_tensor_slices(
-        (video_paths, labels)
-    )
-
-    if training:
-        dataset = dataset.shuffle(
-            buffer_size=len(video_paths),
-            reshuffle_each_iteration=True
-        )
-
-    dataset = dataset.map(
-        load_video_tf,
-        num_parallel_calls=AUTOTUNE
-    )
-    
-    dataset = dataset.map(
-        augment_video,
-        num_parallel_calls=AUTOTUNE
-    )
-
-    dataset = dataset.batch(BATCH_SIZE)
-
-    dataset = dataset.prefetch(AUTOTUNE)
-
-    return dataset
 
 def augment_video(frames, label):
 
@@ -117,8 +100,41 @@ def augment_video(frames, label):
         1.0
     )
 
-    frames.set_shape((16, 224, 224, 3))
+    frames.set_shape(INPUT_SHAPE)
 
     return frames, label
 
 
+def create_dataset(data_dir, training=False):
+
+    video_paths, labels = collect_video_paths(data_dir)
+
+    dataset = tf.data.Dataset.from_tensor_slices(
+        (video_paths, labels)
+    )
+
+    if training:
+
+        dataset = dataset.shuffle(
+            buffer_size=len(video_paths),
+            reshuffle_each_iteration=True
+        )
+
+    dataset = dataset.map(
+        load_video_tf,
+        num_parallel_calls=AUTOTUNE
+    )
+
+    # Apply augmentation only to training data
+    if training:
+
+        dataset = dataset.map(
+            augment_video,
+            num_parallel_calls=AUTOTUNE
+        )
+
+    dataset = dataset.batch(BATCH_SIZE)
+
+    dataset = dataset.prefetch(AUTOTUNE)
+
+    return dataset

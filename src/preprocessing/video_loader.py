@@ -2,8 +2,7 @@
 import cv2
 import numpy as np
 
-SEQUENCE_LENGTH = 16
-IMAGE_SIZE = 224
+from src.config import SEQUENCE_LENGTH, IMAGE_SIZE, CHANNELS
 
 
 def load_video(video_path):
@@ -46,13 +45,14 @@ def load_video(video_path):
             frame,
             cv2.COLOR_BGR2RGB
         )
-        # from the function below, preprocess the frame to resize and pad it
+
         processed_frame = preprocess_frame(frame)
 
         frames.append(processed_frame)
+
     cap.release()
 
-    return np.array(frames)
+    return np.array(frames, dtype=np.float32)
 
 
 def preprocess_frame(frame):
@@ -74,7 +74,7 @@ def preprocess_frame(frame):
     )
 
     canvas = np.zeros(
-        (IMAGE_SIZE, IMAGE_SIZE, 3),
+        (IMAGE_SIZE, IMAGE_SIZE, CHANNELS),
         dtype=np.uint8
     )
 
