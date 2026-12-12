@@ -1,5 +1,6 @@
 """
-T4.3: Live-video inference with PersonDetector boxes from Person 3.
+T4.4: Speed tuning options (--device, --imgsz) and clearer FPS benchmarking
+for local testing and Azure GPU runs.
 """
 import argparse
 import json
@@ -10,7 +11,6 @@ import time
 
 import cv2
 
-# Ensure project root is on sys.path so `from src.detection.yolo_detector import PersonDetector` works
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
@@ -67,13 +67,15 @@ def parse_args():
     p = argparse.ArgumentParser()
     p.add_argument("--source", required=True, help="video file path, webcam index (0), or rtsp:// URL")
     p.add_argument("--out", default="out.mp4", help="annotated output video")
-    p.add_argument("--no-save", action="store_true", help="do not write output video (faster for live use)")
+    p.add_argument("--no-save", action="store_true", help="do not write output video (faster for live/benchmark)")
     p.add_argument("--show", action="store_true", help="show live preview window (press q or ESC to quit)")
     p.add_argument("--stride", type=int, default=1, help="run fight prediction every N frames (default: 1)")
     p.add_argument("--detect-stride", type=int, default=1, help="run person detector every N frames (default: 1)")
     p.add_argument("--no-persons", action="store_true", help="disable person detection boxes")
     p.add_argument("--yolo-model", default="yolo11n.pt", help="YOLO model path or weight name")
     p.add_argument("--yolo-conf", type=float, default=0.25, help="YOLO confidence threshold")
+    p.add_argument("--device", default=None, help="device for YOLO, e.g. 0, cuda, cpu (default: auto)")
+    p.add_argument("--imgsz", type=int, default=640, help="YOLO inference image size (default: 640)")
     p.add_argument("--log", default="events.json", help="JSON event log")
     p.add_argument("--threshold", type=float, default=0.7, help="alert when prob >= this")
     return p.parse_args()
@@ -81,8 +83,8 @@ def parse_args():
 
 def main():
     args = parse_args()
-    if args.stride < 1 or args.detect_stride < 1:
-        print("ERROR: --stride and --detect-stride must be >= 1")
+    if args.stride < 1 or args.detect_stride < 1 or args.imgsz < 32:
+        print("ERROR: --stride and --detect-stride must be >= 1, and --imgsz must be >= 32")
         return 1
 
     is_live = args.source.isdigit() or args.source.startswith(("rtsp://", "http://", "https://"))
@@ -106,7 +108,12 @@ def main():
     predictor = DummyPredictor()
     person_detector = None
     if not args.no_persons:
-        person_detector = PersonDetector(model_path=args.yolo_model, confidence=args.yolo_conf)
+        person_detector = PersonDetector(
+            model_path=args.yolo_model,
+            confidence=args.yolo_conf,
+            image_size=args.imgsz,
+            device=args.device,
+        )
 
     events = []
     current = None
@@ -114,6 +121,8 @@ def main():
     last_prob = 0.0
     last_detections = []
     failed_reads = 0
+    detect_time_s = 0.0
+    predict_time_s = 0.0
     t0 = time.time()
 
     try:
@@ -129,10 +138,14 @@ def main():
             failed_reads = 0
 
             if person_detector is not None and (frame_idx % args.detect_stride == 0):
+                td0 = time.time()
                 last_detections = person_detector.detect(frame)
+                detect_time_s += time.time() - td0
 
             if frame_idx % args.stride == 0:
+                tp0 = time.time()
                 last_prob = predictor.predict(frame)
+                predict_time_s += time.time() - tp0
 
             prob = last_prob
             is_alert = prob >= args.threshold
@@ -184,23 +197,34 @@ def main():
         if args.show:
             cv2.destroyAllWindows()
 
+    elapsed = time.time() - t0
+    overall_fps = frame_idx / max(elapsed, 1e-9)
+    detect_fps = (frame_idx / max(detect_time_s, 1e-9)) if detect_time_s > 0 else None
+
     with open(args.log, "w") as f:
         json.dump(
             {
                 "source": args.source,
                 "frames": frame_idx,
+                "elapsed_s": round(elapsed, 3),
+                "overall_fps": round(overall_fps, 2),
+                "detect_time_s": round(detect_time_s, 3),
+                "detect_fps": round(detect_fps, 2) if detect_fps is not None else None,
                 "stride": args.stride,
                 "detect_stride": args.detect_stride,
                 "persons_enabled": not args.no_persons,
+                "device": args.device or "auto",
+                "imgsz": args.imgsz,
                 "events": events,
             },
             f,
             indent=2,
         )
 
-    elapsed = time.time() - t0
     saved_msg = "Disabled (--no-save)" if args.no_save else args.out
-    print(f"Processed {frame_idx} frames in {elapsed:.2f}s ({frame_idx / max(elapsed, 1e-9):.1f} FPS)")
+    print(f"Processed {frame_idx} frames in {elapsed:.2f}s ({overall_fps:.1f} FPS overall)")
+    if detect_fps is not None:
+        print(f"Detection time: {detect_time_s:.2f}s ({detect_fps:.1f} FPS equivalent)")
     print(f"Saved video: {saved_msg}   Saved log: {args.log}   Alerts: {len(events)}")
     return 0
 
