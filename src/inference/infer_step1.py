@@ -1,6 +1,6 @@
 """
-T4.4: Speed tuning options (--device, --imgsz) and clearer FPS benchmarking
-for local testing and Azure GPU runs.
+T4.5+: Stronger alert stability with EMA probability smoothing,
+higher/configurable consecutive trigger & release streaks, and minimum event duration.
 """
 import argparse
 import json
@@ -45,18 +45,18 @@ def draw_person_boxes(frame, detections):
     return frame
 
 
-def draw_overlay(frame, prob, is_alert, detections=None, fps_est=None):
+def draw_overlay(frame, prob, smooth_prob, is_alert, detections=None, fps_est=None):
     if detections:
         draw_person_boxes(frame, detections)
 
     color = (0, 0, 255) if is_alert else (0, 180, 0)  # OpenCV colors are BGR
     persons_count = len(detections) if detections is not None else 0
-    label = f"{'FIGHT' if is_alert else 'No fight'}  {prob:.2f} | Persons: {persons_count}"
+    label = f"{'FIGHT' if is_alert else 'No fight'}  s:{smooth_prob:.2f} (r:{prob:.2f}) | P:{persons_count}"
     if fps_est is not None:
         label += f" | {fps_est:.1f} FPS"
 
-    cv2.rectangle(frame, (0, 0), (470, 40), (0, 0, 0), -1)
-    cv2.putText(frame, label, (10, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
+    cv2.rectangle(frame, (0, 0), (540, 40), (0, 0, 0), -1)
+    cv2.putText(frame, label, (10, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.65, color, 2)
     if is_alert:
         h, w = frame.shape[:2]
         cv2.rectangle(frame, (2, 2), (w - 3, h - 3), (0, 0, 255), 4)
@@ -72,19 +72,43 @@ def parse_args():
     p.add_argument("--stride", type=int, default=1, help="run fight prediction every N frames (default: 1)")
     p.add_argument("--detect-stride", type=int, default=1, help="run person detector every N frames (default: 1)")
     p.add_argument("--no-persons", action="store_true", help="disable person detection boxes")
+    p.add_argument("--require-persons", action="store_true", help="require >=1 detected person to trigger new alerts")
     p.add_argument("--yolo-model", default="yolo11n.pt", help="YOLO model path or weight name")
     p.add_argument("--yolo-conf", type=float, default=0.25, help="YOLO confidence threshold")
     p.add_argument("--device", default=None, help="device for YOLO, e.g. 0, cuda, cpu (default: auto)")
     p.add_argument("--imgsz", type=int, default=640, help="YOLO inference image size (default: 640)")
     p.add_argument("--log", default="events.json", help="JSON event log")
-    p.add_argument("--threshold", type=float, default=0.7, help="alert when prob >= this")
+    p.add_argument("--threshold", type=float, default=0.75, help="alert when smoothed prob >= this")
+    p.add_argument("--ema-alpha", type=float, default=0.35, help="EMA smoothing factor in (0, 1]; lower = smoother")
+    p.add_argument("--min-consec", type=int, default=5, help="consecutive high-prob frames to start alert (default: 5)")
+    p.add_argument("--release-consec", type=int, default=5, help="consecutive low-prob frames to end alert (default: 5)")
+    p.add_argument("--min-duration", type=float, default=0.5, help="minimum event duration in seconds to keep (default: 0.5)")
     return p.parse_args()
+
+
+def finalize_event(ev, end_s, min_duration):
+    start_s = ev["start_s"]
+    duration_s = round(max(0.0, end_s - start_s), 2)
+    if duration_s < min_duration:
+        return None
+    ev["end_s"] = round(end_s, 2)
+    ev["duration_s"] = duration_s
+    ev["peak_prob"] = round(ev["peak_prob"], 3)
+    return ev
 
 
 def main():
     args = parse_args()
-    if args.stride < 1 or args.detect_stride < 1 or args.imgsz < 32:
-        print("ERROR: --stride and --detect-stride must be >= 1, and --imgsz must be >= 32")
+    if (
+        args.stride < 1
+        or args.detect_stride < 1
+        or args.imgsz < 32
+        or args.min_consec < 1
+        or args.release_consec < 1
+        or not (0.0 < args.ema_alpha <= 1.0)
+        or args.min_duration < 0.0
+    ):
+        print("ERROR: invalid numeric argument values.")
         return 1
 
     is_live = args.source.isdigit() or args.source.startswith(("rtsp://", "http://", "https://"))
@@ -117,8 +141,12 @@ def main():
 
     events = []
     current = None
+    is_alert = False
+    high_streak = 0
+    low_streak = 0
     frame_idx = 0
     last_prob = 0.0
+    smooth_prob = None
     last_detections = []
     failed_reads = 0
     detect_time_s = 0.0
@@ -146,20 +174,41 @@ def main():
                 tp0 = time.time()
                 last_prob = predictor.predict(frame)
                 predict_time_s += time.time() - tp0
+                if smooth_prob is None:
+                    smooth_prob = last_prob
+                else:
+                    smooth_prob = args.ema_alpha * last_prob + (1.0 - args.ema_alpha) * smooth_prob
 
-            prob = last_prob
-            is_alert = prob >= args.threshold
-            timestamp = frame_idx / fps
+            eff_prob = smooth_prob if smooth_prob is not None else last_prob
+            has_persons = True if args.no_persons else (len(last_detections) > 0)
+            above_thresh = eff_prob >= args.threshold
 
-            if is_alert and current is None:
-                current = {"start_s": round(timestamp, 2), "peak_prob": prob}
-            elif is_alert and current is not None:
-                current["peak_prob"] = max(current["peak_prob"], prob)
-            elif not is_alert and current is not None:
-                current["end_s"] = round(timestamp, 2)
-                current["peak_prob"] = round(current["peak_prob"], 3)
-                events.append(current)
-                current = None
+            if not is_alert:
+                if above_thresh and (not args.require_persons or has_persons):
+                    high_streak += 1
+                    low_streak = 0
+                    if high_streak >= args.min_consec:
+                        is_alert = True
+                        timestamp = frame_idx / fps
+                        current = {"start_s": round(timestamp, 2), "peak_prob": eff_prob}
+                else:
+                    high_streak = 0
+            else:
+                current["peak_prob"] = max(current["peak_prob"], eff_prob)
+                if not above_thresh:
+                    low_streak += 1
+                    high_streak = 0
+                    if low_streak >= args.release_consec:
+                        is_alert = False
+                        low_streak = 0
+                        timestamp = frame_idx / fps
+                        finalized = finalize_event(current, timestamp, args.min_duration)
+                        if finalized is not None:
+                            events.append(finalized)
+                        current = None
+                else:
+                    low_streak = 0
+                    high_streak += 1
 
             elapsed_now = max(time.time() - t0, 1e-9)
             fps_est = (frame_idx + 1) / elapsed_now
@@ -168,7 +217,8 @@ def main():
             if writer is not None or args.show:
                 annotated = draw_overlay(
                     frame,
-                    prob,
+                    last_prob,
+                    eff_prob,
                     is_alert,
                     detections=detections_to_draw,
                     fps_est=fps_est,
@@ -188,9 +238,9 @@ def main():
 
     finally:
         if current is not None:
-            current["end_s"] = round(frame_idx / fps, 2)
-            current["peak_prob"] = round(current["peak_prob"], 3)
-            events.append(current)
+            finalized = finalize_event(current, frame_idx / fps, args.min_duration)
+            if finalized is not None:
+                events.append(finalized)
         cap.release()
         if writer is not None:
             writer.release()
@@ -213,8 +263,14 @@ def main():
                 "stride": args.stride,
                 "detect_stride": args.detect_stride,
                 "persons_enabled": not args.no_persons,
+                "require_persons": args.require_persons,
                 "device": args.device or "auto",
                 "imgsz": args.imgsz,
+                "threshold": args.threshold,
+                "ema_alpha": args.ema_alpha,
+                "min_consec": args.min_consec,
+                "release_consec": args.release_consec,
+                "min_duration": args.min_duration,
                 "events": events,
             },
             f,
@@ -226,6 +282,11 @@ def main():
     if detect_fps is not None:
         print(f"Detection time: {detect_time_s:.2f}s ({detect_fps:.1f} FPS equivalent)")
     print(f"Saved video: {saved_msg}   Saved log: {args.log}   Alerts: {len(events)}")
+    for idx, ev in enumerate(events, start=1):
+        print(
+            f"  Event #{idx}: {ev['start_s']}s -> {ev['end_s']}s "
+            f"(dur={ev['duration_s']}s, peak={ev['peak_prob']})"
+        )
     return 0
 
 
