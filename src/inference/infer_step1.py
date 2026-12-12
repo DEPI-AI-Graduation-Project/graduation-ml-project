@@ -1,18 +1,21 @@
 """
-T4.2: Live-video friendly inference script (still using DummyPredictor).
-
-Improvements over T4.1:
-1. --stride N: run predictor every N frames and reuse the latest score in between.
-2. --no-save: skip writing an output video file when you only want live speed / JSON log.
-3. --show: optionally display a live preview window (press 'q' or ESC to quit).
-4. Stream-safe read handling: tolerates brief frame drops on live cameras/RTSP without crashing immediately.
+T4.3: Live-video inference with PersonDetector boxes from Person 3.
 """
 import argparse
 import json
 import math
+import os
+import sys
 import time
 
 import cv2
+
+# Ensure project root is on sys.path so `from src.detection.yolo_detector import PersonDetector` works
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, PROJECT_ROOT)
+
+from src.detection.yolo_detector import PersonDetector
 
 
 class DummyPredictor:
@@ -26,14 +29,34 @@ class DummyPredictor:
         return 0.5 + 0.5 * math.sin(self.t / 40.0)
 
 
-def draw_overlay(frame, prob, is_alert, fps_est=None):
+def draw_person_boxes(frame, detections):
+    """Draw bounding boxes and optional track_id/score for detected persons."""
+    for det in detections:
+        x1, y1, x2, y2 = det["x1"], det["y1"], det["x2"], det["y2"]
+        track_id = det.get("track_id")
+        score = det.get("score", 0.0)
+
+        box_color = (0, 215, 255)  # Yellow/amber in BGR
+        cv2.rectangle(frame, (x1, y1), (x2, y2), box_color, 2)
+
+        tag = f"ID {track_id} ({score:.2f})" if track_id is not None else f"Person ({score:.2f})"
+        text_y = max(18, y1 - 8)
+        cv2.putText(frame, tag, (x1, text_y), cv2.FONT_HERSHEY_SIMPLEX, 0.55, box_color, 2)
+    return frame
+
+
+def draw_overlay(frame, prob, is_alert, detections=None, fps_est=None):
+    if detections:
+        draw_person_boxes(frame, detections)
+
     color = (0, 0, 255) if is_alert else (0, 180, 0)  # OpenCV colors are BGR
-    label = f"{'FIGHT' if is_alert else 'No fight'}  {prob:.2f}"
+    persons_count = len(detections) if detections is not None else 0
+    label = f"{'FIGHT' if is_alert else 'No fight'}  {prob:.2f} | Persons: {persons_count}"
     if fps_est is not None:
         label += f" | {fps_est:.1f} FPS"
 
-    cv2.rectangle(frame, (0, 0), (360, 40), (0, 0, 0), -1)
-    cv2.putText(frame, label, (10, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.75, color, 2)
+    cv2.rectangle(frame, (0, 0), (470, 40), (0, 0, 0), -1)
+    cv2.putText(frame, label, (10, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
     if is_alert:
         h, w = frame.shape[:2]
         cv2.rectangle(frame, (2, 2), (w - 3, h - 3), (0, 0, 255), 4)
@@ -46,7 +69,11 @@ def parse_args():
     p.add_argument("--out", default="out.mp4", help="annotated output video")
     p.add_argument("--no-save", action="store_true", help="do not write output video (faster for live use)")
     p.add_argument("--show", action="store_true", help="show live preview window (press q or ESC to quit)")
-    p.add_argument("--stride", type=int, default=1, help="run prediction every N frames (default: 1)")
+    p.add_argument("--stride", type=int, default=1, help="run fight prediction every N frames (default: 1)")
+    p.add_argument("--detect-stride", type=int, default=1, help="run person detector every N frames (default: 1)")
+    p.add_argument("--no-persons", action="store_true", help="disable person detection boxes")
+    p.add_argument("--yolo-model", default="yolo11n.pt", help="YOLO model path or weight name")
+    p.add_argument("--yolo-conf", type=float, default=0.25, help="YOLO confidence threshold")
     p.add_argument("--log", default="events.json", help="JSON event log")
     p.add_argument("--threshold", type=float, default=0.7, help="alert when prob >= this")
     return p.parse_args()
@@ -54,8 +81,8 @@ def parse_args():
 
 def main():
     args = parse_args()
-    if args.stride < 1:
-        print("ERROR: --stride must be >= 1")
+    if args.stride < 1 or args.detect_stride < 1:
+        print("ERROR: --stride and --detect-stride must be >= 1")
         return 1
 
     is_live = args.source.isdigit() or args.source.startswith(("rtsp://", "http://", "https://"))
@@ -77,10 +104,15 @@ def main():
         writer = cv2.VideoWriter(args.out, cv2.VideoWriter_fourcc(*"mp4v"), fps, (width, height))
 
     predictor = DummyPredictor()
+    person_detector = None
+    if not args.no_persons:
+        person_detector = PersonDetector(model_path=args.yolo_model, confidence=args.yolo_conf)
+
     events = []
     current = None
     frame_idx = 0
     last_prob = 0.0
+    last_detections = []
     failed_reads = 0
     t0 = time.time()
 
@@ -88,7 +120,6 @@ def main():
         while True:
             ok, frame = cap.read()
             if not ok:
-                # For live camera/RTSP, allow a few transient dropped frames before stopping
                 if is_live and failed_reads < 10:
                     failed_reads += 1
                     time.sleep(0.01)
@@ -97,7 +128,9 @@ def main():
 
             failed_reads = 0
 
-            # Predict only every `stride` frames; reuse last_prob in between
+            if person_detector is not None and (frame_idx % args.detect_stride == 0):
+                last_detections = person_detector.detect(frame)
+
             if frame_idx % args.stride == 0:
                 last_prob = predictor.predict(frame)
 
@@ -118,15 +151,21 @@ def main():
             elapsed_now = max(time.time() - t0, 1e-9)
             fps_est = (frame_idx + 1) / elapsed_now
 
-            # Draw overlay only if we are saving video or showing a window
+            detections_to_draw = None if args.no_persons else last_detections
             if writer is not None or args.show:
-                annotated = draw_overlay(frame, prob, is_alert, fps_est=fps_est)
+                annotated = draw_overlay(
+                    frame,
+                    prob,
+                    is_alert,
+                    detections=detections_to_draw,
+                    fps_est=fps_est,
+                )
                 if writer is not None:
                     writer.write(annotated)
                 if args.show:
                     cv2.imshow("Fight Detection (Live)", annotated)
                     key = cv2.waitKey(1) & 0xFF
-                    if key in (ord("q"), 27):  # 'q' or ESC
+                    if key in (ord("q"), 27):
                         break
 
             frame_idx += 1
@@ -151,6 +190,8 @@ def main():
                 "source": args.source,
                 "frames": frame_idx,
                 "stride": args.stride,
+                "detect_stride": args.detect_stride,
+                "persons_enabled": not args.no_persons,
                 "events": events,
             },
             f,
