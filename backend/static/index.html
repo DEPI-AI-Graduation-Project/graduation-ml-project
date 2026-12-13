@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1018">
+  <title>Sentinel · Fight Detection</title>
+  <link rel="stylesheet" href="/assets/styles.css">
+  <script src="/assets/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="/" aria-label="Sentinel dashboard">
+        <span class="brand-mark">S</span>
+        <span><strong>sentinel</strong><small>VIDEO INTELLIGENCE</small></span>
+      </a>
+      <div class="workspace-label">WORKSPACE</div>
+      <nav class="side-nav" aria-label="Main navigation">
+        <button class="nav-link active" data-view="overview"><span class="nav-icon">◈</span>Overview</button>
+        <button class="nav-link" data-view="surveillance"><span class="nav-icon">◉</span>Video analysis</button>
+        <button class="nav-link" data-view="incidents"><span class="nav-icon">▤</span>Incidents <span class="nav-count" id="incident-nav-count">0</span></button>
+        <button class="nav-link" data-view="assistant"><span class="nav-icon">✳</span>Incident copilot</button>
+        <button class="nav-link" data-view="research"><span class="nav-icon">▦</span>Dataset & research</button>
+      </nav>
+      <div class="sidebar-spacer"></div>
+      <div class="system-card">
+        <div class="system-card-title"><span class="status-dot" id="system-dot"></span> SYSTEM STATUS</div>
+        <div class="system-card-value" id="system-status">Connecting…</div>
+        <div class="system-card-caption" id="system-caption">Checking local models and services</div>
+        <button class="text-button" data-view="research">View project status <span>→</span></button>
+      </div>
+      <div class="sidebar-footer">LOCAL WORKSPACE <span>·</span> PRIVATE</div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <div class="breadcrumbs"><span>Workspace</span><span class="crumb-separator">/</span><strong id="page-breadcrumb">Overview</strong></div>
+        <div class="topbar-actions">
+          <span class="local-badge"><span class="status-dot"></span> Running locally</span>
+          <button class="icon-button" id="refresh-button" title="Refresh dashboard" aria-label="Refresh dashboard">↻</button>
+        </div>
+      </header>
+
+      <div class="page-wrap">
+        <section class="view active" id="view-overview">
+          <div class="page-heading heading-row">
+            <div>
+              <p class="eyebrow">FIGHT DETECTION SYSTEM <span class="eyebrow-line"></span></p>
+              <h1>Good to see you<span class="accent">.</span></h1>
+              <p class="muted">A clear view of your video intelligence workspace.</p>
+            </div>
+            <button class="button button-primary" data-view="surveillance"><span>＋</span> Analyze a video</button>
+          </div>
+
+          <div class="metric-grid">
+            <article class="metric-card">
+              <div class="metric-top"><span>DATASET VIDEOS</span><span class="metric-icon icon-violet">▧</span></div>
+              <div class="metric-value" id="metric-videos">—</div>
+              <div class="metric-foot" id="metric-dataset-foot">RWF-2000 · train and validation</div>
+            </article>
+            <article class="metric-card">
+              <div class="metric-top"><span>RECENT VIDEOS</span><span class="metric-icon icon-red">⌁</span></div>
+              <div class="metric-value" id="metric-incidents">—</div>
+              <div class="metric-foot">Saved source videos and analysis status</div>
+            </article>
+            <article class="metric-card">
+              <div class="metric-top"><span>X3D VALIDATION ACCURACY</span><span class="metric-icon icon-green">⌁</span></div>
+              <div class="metric-value" id="metric-accuracy">—</div>
+              <div class="metric-foot" id="metric-eval-foot">X3D-S · RWF-2000 validation</div>
+            </article>
+            <article class="metric-card">
+              <div class="metric-top"><span>ACTIVE MODELS</span><span class="metric-icon icon-blue">◉</span></div>
+              <div class="metric-value" id="metric-models">—</div>
+              <div class="metric-foot">X3D-S fight detector</div>
+            </article>
+          </div>
+
+          <div class="content-grid overview-grid">
+            <section class="panel">
+              <div class="panel-heading">
+                <div><p class="eyebrow">SURVEILLANCE</p><h2>Recent videos</h2></div>
+                <button class="text-button" data-view="incidents">All videos <span>→</span></button>
+              </div>
+              <div id="recent-incidents" class="incident-list"><div class="empty-state">Loading recent videos…</div></div>
+            </section>
+            <section class="panel quick-panel">
+              <div class="panel-heading"><div><p class="eyebrow">QUICK ACTIONS</p><h2>What would you like to do?</h2></div></div>
+              <button class="quick-action" data-view="surveillance"><span class="quick-icon icon-red">◉</span><span><strong>Analyze a video</strong><small>Detect fights and save evidence</small></span><b>→</b></button>
+              <button class="quick-action" data-view="assistant"><span class="quick-icon icon-violet">✳</span><span><strong>Ask the incident copilot</strong><small>Search reports and summarize events</small></span><b>→</b></button>
+            </section>
+          </div>
+          <section class="panel pipeline-panel">
+            <div class="panel-heading"><div><p class="eyebrow">PROJECT PIPELINE</p><h2>From video to incident intelligence</h2></div><span class="subtle-label">NOTEBOOK + SOURCE CODE</span></div>
+            <div class="pipeline-steps">
+              <div class="pipeline-step"><span class="step-number">01</span><strong>Prepare</strong><small>Inspect clips, frames, resolution and class balance.</small></div>
+              <div class="pipeline-connector"></div>
+              <div class="pipeline-step"><span class="step-number">02</span><strong>Classify</strong><small>X3D-S recognizes fight activity across video windows.</small></div>
+              <div class="pipeline-connector"></div>
+              <div class="pipeline-step"><span class="step-number">03</span><strong>Track</strong><small>YOLO + ByteTrack follow people across frames.</small></div>
+              <div class="pipeline-connector"></div>
+              <div class="pipeline-step"><span class="step-number">04</span><strong>Understand</strong><small>Save incident evidence and query it with the LLM/RAG tools.</small></div>
+            </div>
+          </section>
+        </section>
+
+        <section class="view" id="view-surveillance">
+          <div class="page-heading">
+            <p class="eyebrow">VIDEO INTELLIGENCE <span class="eyebrow-line"></span></p>
+            <h1>Video analysis<span class="accent">.</span></h1>
+            <p class="muted">Run the project’s X3D-S fight detector or track people with YOLO + ByteTrack.</p>
+          </div>
+          <div class="content-grid analysis-grid">
+            <section class="panel">
+              <div class="panel-heading"><div><p class="eyebrow">VIDEO SOURCE</p><h2>Choose a clip or camera</h2></div><span class="subtle-label">MAX UPLOAD 200 MB</span></div>
+              <div class="camera-panel">
+                <div class="camera-heading"><span><i class="camera-dot"></i> LIVE X3D DETECTION</span><small>Frames are analyzed by the local backend</small></div>
+                <video id="live-preview" class="source-preview hidden" autoplay muted playsinline></video>
+                <div id="camera-placeholder" class="camera-placeholder">Start live detection to analyze camera frames continuously with X3D.</div>
+                <div class="action-row camera-actions">
+                  <button class="button button-primary" id="start-camera">Start live detection</button>
+                  <button class="button button-secondary" id="stop-camera" disabled>Stop live detection</button>
+                </div>
+                <div class="small-status" id="camera-status"></div>
+              </div>
+              <div class="or-divider"><span>OR SELECT A VIDEO</span></div>
+              <label class="field-label" for="sample-video">Use a project sample</label>
+              <select id="sample-video" class="input"><option value="">Choose a sample video…</option></select>
+              <div class="or-divider"><span>OR UPLOAD YOUR OWN</span></div>
+              <label class="dropzone" for="video-file">
+                <span class="drop-icon">⇧</span><strong>Choose a video file</strong>
+                <small>MP4, AVI, MOV, MKV or WebM · up to 200 MB</small>
+                <span class="file-name" id="selected-file-name">No file selected</span>
+                <input id="video-file" type="file" accept=".mp4,.avi,.mov,.mkv,.webm,video/*">
+              </label>
+              <video id="source-preview" class="source-preview hidden" controls playsinline></video>
+              <div class="action-row">
+                <button class="button button-primary" id="surveillance-button">◉ Detect fights</button>
+                <button class="button button-secondary" id="tracking-button">Track people</button>
+              </div>
+              <p class="help-note">Analysis runs on this computer. Candidate involved-person IDs are proximity heuristics, not proof of participation.</p>
+              <div class="job-status hidden" id="video-job-status"></div>
+            </section>
+            <section class="panel result-panel">
+              <div class="panel-heading"><div><p class="eyebrow">LATEST RUN</p><h2>Analysis result</h2></div><span class="live-pill"><i></i> LOCAL</span></div>
+              <div id="video-result" class="empty-state large-empty"><span class="empty-graphic">◉</span><strong>Your results will appear here</strong><small>Choose a sample or upload a clip to get started.</small></div>
+            </section>
+          </div>
+          <section class="panel">
+            <div class="panel-heading"><div><p class="eyebrow">HOW DETECTION WORKS</p><h2>Temporal windows, tracked people, saved evidence</h2></div></div>
+            <div class="feature-row">
+              <div><b class="feature-number">01</b><strong>Video windows</strong><small>X3D classifies sampled frames in overlapping temporal windows.</small></div>
+              <div><b class="feature-number">02</b><strong>Person tracking</strong><small>YOLO detects people and ByteTrack maintains track IDs.</small></div>
+              <div><b class="feature-number">03</b><strong>Evidence package</strong><small>Fight events include timestamps, a snapshot, an incident clip and annotated output.</small></div>
+            </div>
+          </section>
+        </section>
+
+        <section class="view" id="view-incidents">
+          <div class="page-heading heading-row">
+            <div><p class="eyebrow">SURVEILLANCE RECORDS <span class="eyebrow-line"></span></p><h1>Incident library<span class="accent">.</span></h1><p class="muted">Every processed video is saved here and remains playable, including clips with no detected fight.</p></div>
+            <button class="button button-secondary" data-view="assistant">Open incident copilot →</button>
+          </div>
+          <div class="incident-library" id="incident-library"><div class="empty-state">Loading incidents…</div></div>
+        </section>
+
+        <section class="view" id="view-assistant">
+          <div class="page-heading"><p class="eyebrow">X3D REPORT + LLM <span class="eyebrow-line"></span></p><h1>Incident copilot<span class="accent">.</span></h1><p class="muted">Choose one processed video, then ask a question or summarize/analyze its X3D incident report.</p></div>
+          <div class="content-grid assistant-grid">
+            <section class="panel">
+              <div class="panel-heading"><div><p class="eyebrow">SELECTED VIDEO</p><h2>Choose a processed video</h2></div></div>
+              <label class="field-label" for="copilot-video">Video from your incident library</label>
+              <select id="copilot-video" class="input"><option value="">Select a video…</option></select>
+              <div id="copilot-video-card" class="copilot-video-card"><span>Select an analyzed video to load its report.</span></div>
+              <video id="copilot-video-preview" class="result-video hidden" controls preload="none" playsinline></video>
+              <p class="help-note">The copilot reads the selected video's X3D report and event metadata; it does not inspect raw video frames.</p>
+              <div class="field-label">Use this report</div>
+              <div class="action-row">
+                <button class="button button-primary" id="summarize-button">Summarize this video</button>
+                <button class="button button-secondary" id="analyze-button">Analyze this video</button>
+              </div>
+              <div id="incident-ai-result" class="response-box hidden"></div>
+            </section>
+            <section class="panel">
+              <div class="panel-heading"><div><p class="eyebrow">ASK ABOUT THIS VIDEO</p><h2>Question and answer</h2></div></div>
+              <label class="field-label" for="chat-question">Ask about the selected video's report</label>
+              <textarea class="input" id="chat-question" rows="5" placeholder="What happened in this video? How many people were tracked? When did the detected event start?"></textarea>
+              <button class="button button-primary full-button" id="chat-button">✳ Ask about selected video</button>
+              <div id="chat-result" class="response-box hidden"></div>
+              <details class="rag-tools">
+                <summary>Index an incident CSV or JSON archive</summary>
+                <div class="upload-row"><input id="incident-file" type="file" accept=".csv,.json,.jsonl"><button class="button button-secondary" id="ingest-button">Index records</button></div>
+                <div class="small-status" id="ingest-status"></div>
+              </details>
+            </section>
+          </div>
+          <div class="notice-banner" id="llm-key-notice"><span>ⓘ</span><p>Incident copilot reads the LLM key from <code>LLMS/.env</code> or the repository-level <code>.env</code>. Retrieval chat also requires its vector-store and embedding packages.</p></div>
+        </section>
+
+        <section class="view" id="view-research">
+          <div class="page-heading"><p class="eyebrow">RWF-2000 <span class="eyebrow-line"></span></p><h1>Dataset & research<span class="accent">.</span></h1><p class="muted">An interactive map of the exploration notebook and project pipeline.</p></div>
+          <div class="content-grid research-grid">
+            <section class="panel">
+              <div class="panel-heading"><div><p class="eyebrow">DATASET INVENTORY</p><h2>Available video clips</h2></div></div>
+              <div class="dataset-table" id="dataset-table"><div class="empty-state">Loading dataset counts…</div></div>
+              <div class="dataset-total"><span>Total indexed clips</span><strong id="dataset-total">—</strong></div>
+            </section>
+            <section class="panel">
+              <div class="panel-heading"><div><p class="eyebrow">EXPERIMENTS</p><h2>What the notebook covers</h2></div></div>
+              <div class="notebook-sections" id="notebook-sections"></div>
+            </section>
+          </div>
+          <section class="panel">
+            <div class="panel-heading"><div><p class="eyebrow">X3D-S MODEL</p><h2>Validation result</h2></div><span class="subtle-label">RWF-2000</span></div>
+            <div class="metrics-strip"><div class="eval-metric"><span>MODEL</span><strong>X3D-S</strong></div><div class="eval-metric"><span>VALIDATION ACCURACY</span><strong>87%</strong></div><div class="eval-metric"><span>MODEL COUNT</span><strong>1 active</strong></div><div class="eval-metric"><span>INFERENCE</span><strong>Local video</strong></div></div>
+          </section>
+        </section>
+
+        <footer class="page-footer"><span>Sentinel Video Intelligence</span><span>Local-first · Evidence-led · Human-reviewed</span></footer>
+      </div>
+    </main>
+  </div>
+  <div class="toast-region" id="toast-region" aria-live="polite"></div>
+</body>
+</html>
