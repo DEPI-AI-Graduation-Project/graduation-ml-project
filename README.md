@@ -167,7 +167,3 @@ The training script supports options including `--warmup-epochs`, `--epochs`, `-
 - Person tracking IDs and any candidate-involved-person labels are heuristic aids, not identity verification or proof of participation.
 - The optional LLM copilot interprets the selected video's analysis report; it does not watch or independently verify the video.
 - Use this project in accordance with applicable privacy, consent, and surveillance laws.
-## NOTES TO LOAD REPO :
-- git lfs install
-- git clone https://github.com/A7medBadwy/fight_detection_project.git
-- cd fight_detection_project
